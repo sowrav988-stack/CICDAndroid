@@ -70,8 +70,7 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            val preferred = Locale.forLanguageTag("en-US")
-            tts.language = preferred
+            applyPreferredVoice()
             tts.setSpeechRate(speechRate)
             tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {}
@@ -93,13 +92,31 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun applyPreferredVoice() {
+        val targetName = "en-us-x-iol-local"
+        val voices = runCatching { tts.voices }.getOrNull().orEmpty()
+        val matched = voices.firstOrNull { it.name.equals(targetName, ignoreCase = true) }
+        if (matched != null) {
+            tts.voice = matched
+            PlaybackState.voiceStatus.value = matched.name
+        } else {
+            tts.language = Locale.forLanguageTag("en-US")
+            PlaybackState.voiceStatus.value = tts.voice?.name ?: "en-US (fallback)"
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         speechRate = intent?.getFloatExtra("speech_rate", speechRate) ?: speechRate
         when (intent?.action) {
             "PLAY" -> startPlayback(speechRate)
             "PAUSE" -> pausePlayback()
+            "PREV" -> stepParagraph(-1)
+            "NEXT" -> stepParagraph(1)
             "SET_RATE" -> {
-                if (::tts.isInitialized) tts.setSpeechRate(speechRate)
+                if (::tts.isInitialized) {
+                    applyPreferredVoice()
+                    tts.setSpeechRate(speechRate)
+                }
                 if (PlaybackState.isPlaying.value) speakCurrent()
             }
         }
@@ -117,6 +134,7 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
             pendingPlay = true
             return
         }
+        applyPreferredVoice()
         tts.setSpeechRate(speechRate)
         speakCurrent()
     }
@@ -126,7 +144,6 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
         mediaSession.isActive = true
         if (::tts.isInitialized) tts.stop()
         releaseWakeLock()
-        // Keep foreground session/card alive on One UI instead of removing it on pause
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(notifId, buildNotification())
     }
@@ -174,6 +191,10 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
         val chapter = chs[cIdx]
         if (chapter.paragraphs.isEmpty()) return
         val pIdx = PlaybackState.paragraphIndex.value.coerceIn(0, chapter.paragraphs.lastIndex)
+
+        if (tts.voice?.name?.equals("en-us-x-iol-local", ignoreCase = true) != true) {
+            applyPreferredVoice()
+        }
 
         updateMediaMetadata(chapter.title)
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
