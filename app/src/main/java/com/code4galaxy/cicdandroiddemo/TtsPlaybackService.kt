@@ -1,12 +1,17 @@
 package com.code4galaxy.cicdandroiddemo
 
-import android.app.*
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.os.IBinder
 import android.os.PowerManager
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.support.v4.media.session.MediaSessionCompat
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -20,16 +25,20 @@ object PlaybackState {
 
 class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
     private lateinit var tts: TextToSpeech
+    private lateinit var mediaSession: MediaSessionCompat
     private var wakeLock: PowerManager.WakeLock? = null
     private val targetVoiceName = "en-us-x-iol-local"
-    private val channelId = "readera_tts_channel"
+    private val channelId = "inkvoice_media_channel"
+    private var speechRate = 1.0f
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        mediaSession = MediaSessionCompat(this, "InkVoiceSession").apply {
+            isActive = true
+        }
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ReadEraLite::TtsWakeLock")
-        // Try Samsung TTS engine first; falls back to system default if unavailable
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "InkVoice::TtsWakeLock")
         tts = TextToSpeech(this, this, "com.samsung.SMT")
     }
 
@@ -42,14 +51,13 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
             } else {
                 PlaybackState.voiceStatus.value = "$targetVoiceName not found (using default)"
             }
+            tts.setSpeechRate(speechRate)
 
             tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {}
                 override fun onError(utteranceId: String?) {}
                 override fun onDone(utteranceId: String?) {
-                    if (PlaybackState.isPlaying.value) {
-                        advanceAndSpeak()
-                    }
+                    if (PlaybackState.isPlaying.value) advanceParagraph()
                 }
             })
 
@@ -60,31 +68,78 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        speechRate = intent?.getFloatExtra("speech_rate", speechRate) ?: speechRate
         when (intent?.action) {
             "PLAY" -> {
                 PlaybackState.isPlaying.value = true
-                wakeLock?.acquire(60 * 60 * 1000L)
+                if (::tts.isInitialized) tts.setSpeechRate(speechRate)
+                if (wakeLock?.isHeld != true) wakeLock?.acquire(60 * 60 * 1000L)
                 startForeground(1, buildNotification())
-                speakCurrent()
+                if (::tts.isInitialized) speakCurrent()
             }
             "PAUSE" -> {
                 PlaybackState.isPlaying.value = false
-                tts.stop()
+                if (::tts.isInitialized) tts.stop()
                 if (wakeLock?.isHeld == true) wakeLock?.release()
                 startForeground(1, buildNotification())
             }
+            "SET_RATE" -> {
+                if (::tts.isInitialized) {
+                    tts.setSpeechRate(speechRate)
+                    if (PlaybackState.isPlaying.value) speakCurrent()
+                }
+            }
+            "NEXT_PARA" -> {
+                stepParagraph(1)
+            }
+            "PREV_PARA" -> {
+                stepParagraph(-1)
+            }
             "STOP" -> {
                 PlaybackState.isPlaying.value = false
-                tts.stop()
+                if (::tts.isInitialized) tts.stop()
                 if (wakeLock?.isHeld == true) wakeLock?.release()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
-            "SKIP_NEXT" -> {
-                advanceAndSpeak()
-            }
         }
         return START_STICKY
+    }
+
+    private fun stepParagraph(delta: Int) {
+        val chs = PlaybackState.chapters.value
+        if (chs.isEmpty()) return
+        var c = PlaybackState.chapterIndex.value.coerceIn(0, chs.lastIndex)
+        var p = PlaybackState.paragraphIndex.value + delta
+
+        while (delta > 0 && p >= chs[c].paragraphs.size) {
+            if (c < chs.lastIndex) { c++; p = 0 } else { p = chs[c].paragraphs.lastIndex; break }
+        }
+        while (delta < 0 && p < 0) {
+            if (c > 0) { c--; p = chs[c].paragraphs.lastIndex } else { p = 0; break }
+        }
+
+        PlaybackState.chapterIndex.value = c
+        PlaybackState.paragraphIndex.value = p
+        if (PlaybackState.isPlaying.value) speakCurrent()
+    }
+
+    private fun advanceParagraph() {
+        val chs = PlaybackState.chapters.value
+        var c = PlaybackState.chapterIndex.value
+        var p = PlaybackState.paragraphIndex.value + 1
+        if (c in chs.indices && p >= chs[c].paragraphs.size) {
+            c++
+            p = 0
+        }
+        if (c < chs.size) {
+            PlaybackState.chapterIndex.value = c
+            PlaybackState.paragraphIndex.value = p
+            speakCurrent()
+        } else {
+            PlaybackState.isPlaying.value = false
+            startForeground(1, buildNotification())
+        }
     }
 
     private fun speakCurrent() {
@@ -100,64 +155,58 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
             .putInt("paragraph", pIdx)
             .apply()
 
-        val text = paras[pIdx]
-        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "p_${cIdx}_$pIdx")
+        tts.speak(paras[pIdx], TextToSpeech.QUEUE_FLUSH, null, "p_${cIdx}_$pIdx")
         startForeground(1, buildNotification())
-    }
-
-    private fun advanceAndSpeak() {
-        val chs = PlaybackState.chapters.value
-        var cIdx = PlaybackState.chapterIndex.value
-        var pIdx = PlaybackState.paragraphIndex.value + 1
-
-        if (cIdx in chs.indices && pIdx >= chs[cIdx].paragraphs.size) {
-            cIdx++
-            pIdx = 0
-        }
-        if (cIdx < chs.size) {
-            PlaybackState.chapterIndex.value = cIdx
-            PlaybackState.paragraphIndex.value = pIdx
-            speakCurrent()
-        } else {
-            PlaybackState.isPlaying.value = false
-        }
     }
 
     private fun buildNotification(): Notification {
         val title = PlaybackState.chapters.value.getOrNull(PlaybackState.chapterIndex.value)?.title
-            ?: "Reading EPUB"
-        val toggleAction = if (PlaybackState.isPlaying.value) "PAUSE" else "PLAY"
-        val toggleLabel = if (PlaybackState.isPlaying.value) "Pause" else "Play"
+            ?: "InkVoice Audiobook"
+        val playing = PlaybackState.isPlaying.value
 
-        val toggleIntent = PendingIntent.getService(
-            this, 0, Intent(this, TtsPlaybackService::class.java).setAction(toggleAction),
-            PendingIntent.FLAG_IMMUTABLE
+        fun actionIntent(action: String, req: Int): PendingIntent = PendingIntent.getService(
+            this, req, Intent(this, TtsPlaybackService::class.java).setAction(action),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val stopIntent = PendingIntent.getService(
-            this, 1, Intent(this, TtsPlaybackService::class.java).setAction("STOP"),
-            PendingIntent.FLAG_IMMUTABLE
+
+        val openAppIntent = PendingIntent.getActivity(
+            this, 9, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
         return NotificationCompat.Builder(this, channelId)
             .setContentTitle(title)
             .setContentText(PlaybackState.voiceStatus.value)
             .setSmallIcon(android.R.drawable.ic_media_play)
-            .addAction(0, toggleLabel, toggleIntent)
-            .addAction(0, "Stop", stopIntent)
-            .setOngoing(PlaybackState.isPlaying.value)
+            .setContentIntent(openAppIntent)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(playing)
+            .addAction(android.R.drawable.ic_media_previous, "Prev", actionIntent("PREV_PARA", 2))
+            .addAction(
+                if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+                if (playing) "Pause" else "Play",
+                actionIntent(if (playing) "PAUSE" else "PLAY", 3)
+            )
+            .addAction(android.R.drawable.ic_media_next, "Next", actionIntent("NEXT_PARA", 4))
+            .setStyle(
+                androidx.media.app.NotificationCompat.MediaStyle()
+                    .setMediaSession(mediaSession.sessionToken)
+                    .setShowActionsInCompactView(0, 1, 2)
+            )
             .build()
     }
 
     private fun createNotificationChannel() {
         val channel = NotificationChannel(
-            channelId, "Audiobook Playback", NotificationManager.IMPORTANCE_LOW
+            channelId, "InkVoice Audiobook", NotificationManager.IMPORTANCE_LOW
         )
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
     override fun onDestroy() {
         if (wakeLock?.isHeld == true) wakeLock?.release()
-        tts.shutdown()
+        mediaSession.release()
+        if (::tts.isInitialized) tts.shutdown()
         super.onDestroy()
     }
 
