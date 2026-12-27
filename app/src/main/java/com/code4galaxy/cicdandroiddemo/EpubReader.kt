@@ -9,19 +9,21 @@ import java.util.zip.ZipInputStream
 data class Chapter(val title: String, val paragraphs: List<String>)
 
 object EpubReader {
-    private val tocTitles = setOf(
+    private val stubTitles = setOf(
         "table of contents",
         "contents",
         "toc",
         "nav",
-        "navigation"
+        "navigation",
+        "information",
+        "info"
     )
 
-    private fun isTocOnlyChapter(title: String, paragraphs: List<String>): Boolean {
+    private fun isStubChapter(title: String, paragraphs: List<String>): Boolean {
         val normalized = title.trim().lowercase()
-        val looksLikeToc = normalized in tocTitles || normalized.startsWith("table of contents")
+        val looksLikeStub = normalized in stubTitles || normalized.startsWith("table of contents")
         val totalChars = paragraphs.sumOf { it.length }
-        return looksLikeToc && totalChars < 300
+        return looksLikeStub && totalChars < 600
     }
 
     fun loadFromUri(context: Context, uri: Uri): List<Chapter> {
@@ -87,11 +89,10 @@ object EpubReader {
                 .filter { it.isNotBlank() }
             val rawTitle = doc.selectFirst("h1, h2, h3, title")?.text()?.trim()
             val title = rawTitle
-                ?.takeIf { it.isNotBlank() && it.lowercase() !in tocTitles }
+                ?.takeIf { it.isNotBlank() && it.lowercase() !in stubTitles }
                 ?: paragraphs.firstOrNull()?.take(50)?.let { if (it.length == 50) "$it…" else it }
                 ?: "Chapter ${idx + 1}"
             Chapter(title, paragraphs)
-        }
-            .filter { it.paragraphs.isNotEmpty() && !isTocOnlyChapter(it.title, it.paragraphs) }
+        }.filter { it.paragraphs.isNotEmpty() && !isStubChapter(it.title, it.paragraphs) }
     }
 }
