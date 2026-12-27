@@ -54,6 +54,9 @@ dependencies {
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.ui.test.junit4)
+    implementation("org.jsoup:jsoup:1.18.1")
+    implementation("androidx.media:media:1.7.0")
+    implementation("androidx.compose.material:material-icons-extended:1.7.5")
     debugImplementation(libs.androidx.ui.tooling)
     debugImplementation(libs.androidx.ui.test.manifest)
 }
