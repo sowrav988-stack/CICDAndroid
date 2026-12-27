@@ -15,8 +15,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -27,6 +29,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -84,12 +87,14 @@ fun InkVoiceApp() {
 
     var showContents by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
-    var bookTitle by remember { mutableStateOf("Reading Now") }
 
     val paragraphs = chapters.getOrNull(chapterIdx)?.paragraphs.orEmpty()
+    val pageSize = 5
+    val pages = remember(paragraphs) { paragraphs.chunked(pageSize) }
+    val initialPage = (paraIdx / pageSize).coerceIn(0, (pages.lastIndex).coerceAtLeast(0))
     val pagerState = rememberPagerState(
-        initialPage = paraIdx.coerceIn(0, (paragraphs.lastIndex).coerceAtLeast(0)),
-        pageCount = { paragraphs.size }
+        initialPage = initialPage,
+        pageCount = { pages.size }
     )
 
     val pickEpub = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -98,7 +103,6 @@ fun InkVoiceApp() {
             PlaybackState.chapters.value = loaded
             PlaybackState.chapterIndex.value = 0
             PlaybackState.paragraphIndex.value = 0
-            bookTitle = loaded.firstOrNull()?.title?.take(28) ?: "Current Book"
         }
     }
 
@@ -108,22 +112,27 @@ fun InkVoiceApp() {
         context.startForegroundService(intent)
     }
 
-    LaunchedEffect(paraIdx, chapterIdx, chapters.size, swipeMode) {
-        val maxIdx = paragraphs.size - 1
-        if (chapters.isNotEmpty() && paraIdx in 0..maxIdx) {
+    LaunchedEffect(paraIdx, chapterIdx, chapters.size, swipeMode, pages.size) {
+        val maxPara = paragraphs.size - 1
+        if (chapters.isNotEmpty() && paraIdx in 0..maxPara && pages.isNotEmpty()) {
             if (swipeMode) {
-                if (pagerState.currentPage != paraIdx) pagerState.animateScrollToPage(paraIdx)
+                val targetPage = (paraIdx / pageSize).coerceIn(0, pages.lastIndex)
+                if (pagerState.currentPage != targetPage) pagerState.animateScrollToPage(targetPage)
             } else {
                 listState.animateScrollToItem(paraIdx)
             }
         }
     }
 
-    LaunchedEffect(pagerState.currentPage, swipeMode) {
-        if (swipeMode && chapters.isNotEmpty() && pagerState.currentPage != PlaybackState.paragraphIndex.value) {
-            PlaybackState.paragraphIndex.value = pagerState.currentPage
-            if (PlaybackState.isPlaying.value) {
-                sendService("PLAY", speeds[speedIdx])
+    LaunchedEffect(pagerState.currentPage, swipeMode, pages.size) {
+        if (swipeMode && chapters.isNotEmpty() && pages.isNotEmpty()) {
+            val pageStart = pagerState.currentPage * pageSize
+            val currentPageEnd = (pageStart + pages[pagerState.currentPage].size - 1).coerceAtLeast(pageStart)
+            if (PlaybackState.paragraphIndex.value !in pageStart..currentPageEnd) {
+                PlaybackState.paragraphIndex.value = pageStart
+                if (PlaybackState.isPlaying.value) {
+                    sendService("PLAY", speeds[speedIdx])
+                }
             }
         }
     }
@@ -282,6 +291,8 @@ fun InkVoiceApp() {
         )
     }
 
+    val activeTitle = chapters.getOrNull(chapterIdx)?.title?.takeIf { it.isNotBlank() } ?: "InkVoice"
+
     Scaffold(
         containerColor = currentTheme.bg,
         topBar = {
@@ -289,8 +300,9 @@ fun InkVoiceApp() {
                 title = {
                     Column(Modifier.clickable { if (chapters.isNotEmpty()) showContents = true }) {
                         Text(
-                            text = chapters.getOrNull(chapterIdx)?.title ?: bookTitle,
+                            text = activeTitle,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             fontSize = 16.sp,
                             color = Color.White
                         )
@@ -345,7 +357,7 @@ fun InkVoiceApp() {
                         IconButton(onClick = { stepParagraph(-1) }) {
                             Icon(Icons.Default.ChevronLeft, "Previous paragraph", tint = Color.White)
                         }
-                        val totalParas = chapters.getOrNull(chapterIdx)?.paragraphs?.size ?: 0
+                        val totalParas = paragraphs.size
                         Text(
                             text = "Ch ${chapterIdx + 1}/${chapters.size}  •  Para ${paraIdx + 1}/$totalParas",
                             fontSize = 12.sp,
@@ -400,34 +412,43 @@ fun InkVoiceApp() {
         } else if (swipeMode) {
             HorizontalPager(
                 state = pagerState,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                pageSpacing = 12.dp,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding)
-                    .padding(horizontal = 18.dp, vertical = 14.dp)
             ) { pageIndex ->
-                val text = paragraphs[pageIndex]
-                val active = pageIndex == paraIdx
-                Box(
+                val pageParagraphs = pages[pageIndex]
+                val baseIndex = pageIndex * pageSize
+                Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            if (active) currentTheme.highlightBg else Color.Transparent,
-                            RoundedCornerShape(10.dp)
-                        )
-                        .clickable {
-                            PlaybackState.paragraphIndex.value = pageIndex
-                            sendService("PLAY", speeds[speedIdx])
-                        }
-                        .padding(12.dp),
-                    contentAlignment = Alignment.TopStart
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = text,
-                        fontSize = (fontSizeSp + 2f).sp,
-                        lineHeight = ((fontSizeSp + 2f) * lineSpacingMultiplier).sp,
-                        fontFamily = if (useSerif) FontFamily.Serif else FontFamily.SansSerif,
-                        color = if (active && currentTheme == ReaderTheme.NIGHT) Color(0xFFF1C40F) else currentTheme.text
-                    )
+                    pageParagraphs.forEachIndexed { offset, text ->
+                        val index = baseIndex + offset
+                        val active = index == paraIdx
+                        Text(
+                            text = text,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    if (active) currentTheme.highlightBg else Color.Transparent,
+                                    RoundedCornerShape(8.dp)
+                                )
+                                .clickable {
+                                    PlaybackState.paragraphIndex.value = index
+                                    sendService("PLAY", speeds[speedIdx])
+                                }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            softWrap = true,
+                            fontSize = fontSizeSp.sp,
+                            lineHeight = (fontSizeSp * lineSpacingMultiplier).sp,
+                            fontFamily = if (useSerif) FontFamily.Serif else FontFamily.SansSerif,
+                            color = if (active && currentTheme == ReaderTheme.NIGHT) Color(0xFFF1C40F) else currentTheme.text
+                        )
+                    }
                 }
             }
         } else {
