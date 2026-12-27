@@ -9,19 +9,41 @@ import java.util.zip.ZipInputStream
 data class Chapter(val title: String, val paragraphs: List<String>)
 
 object EpubReader {
+    private val tocTitles = setOf(
+        "table of contents",
+        "contents",
+        "toc",
+        "nav",
+        "navigation"
+    )
+
+    private fun isTocOnlyChapter(title: String, paragraphs: List<String>): Boolean {
+        val normalized = title.trim().lowercase()
+        val looksLikeToc = normalized in tocTitles || normalized.startsWith("table of contents")
+        val totalChars = paragraphs.sumOf { it.length }
+        return looksLikeToc && totalChars < 300
+    }
+
     fun loadFromUri(context: Context, uri: Uri): List<Chapter> {
         val cacheDir = File(context.cacheDir, "current_epub").apply {
             deleteRecursively()
             mkdirs()
         }
+        val canonicalRoot = cacheDir.canonicalFile
 
         context.contentResolver.openInputStream(uri)?.use { input ->
             ZipInputStream(input).use { zis ->
                 var entry = zis.nextEntry
                 while (entry != null) {
                     val outFile = File(cacheDir, entry.name)
-                    if (entry.isDirectory) outFile.mkdirs()
-                    else {
+                    if (!outFile.canonicalFile.path.startsWith(canonicalRoot.path + File.separator)) {
+                        zis.closeEntry()
+                        entry = zis.nextEntry
+                        continue
+                    }
+                    if (entry.isDirectory) {
+                        outFile.mkdirs()
+                    } else {
                         outFile.parentFile?.mkdirs()
                         outFile.outputStream().use { zis.copyTo(it) }
                     }
@@ -60,12 +82,16 @@ object EpubReader {
 
         return htmlFiles.mapIndexed { idx, file ->
             val doc = Jsoup.parse(file, "UTF-8")
-            val title = doc.selectFirst("h1, h2, h3, title")?.text()?.takeIf { it.isNotBlank() }
-                ?: "Chapter ${idx + 1}"
             val paragraphs = doc.select("p, h1, h2, h3, li")
                 .map { it.text().trim() }
                 .filter { it.isNotBlank() }
+            val rawTitle = doc.selectFirst("h1, h2, h3, title")?.text()?.trim()
+            val title = rawTitle
+                ?.takeIf { it.isNotBlank() && it.lowercase() !in tocTitles }
+                ?: paragraphs.firstOrNull()?.take(50)?.let { if (it.length == 50) "$it…" else it }
+                ?: "Chapter ${idx + 1}"
             Chapter(title, paragraphs)
-        }.filter { it.paragraphs.isNotEmpty() }
+        }
+            .filter { it.paragraphs.isNotEmpty() && !isTocOnlyChapter(it.title, it.paragraphs) }
     }
 }
