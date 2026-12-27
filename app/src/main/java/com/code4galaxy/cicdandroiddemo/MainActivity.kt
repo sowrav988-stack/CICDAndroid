@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -26,8 +28,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 
 enum class ReaderTheme(
     val label: String,
@@ -77,12 +77,19 @@ fun InkVoiceApp() {
     var fontSizeSp by remember { mutableFloatStateOf(18f) }
     var lineSpacingMultiplier by remember { mutableFloatStateOf(1.55f) }
     var useSerif by remember { mutableStateOf(true) }
+    var swipeMode by remember { mutableStateOf(true) }
     val speeds = listOf(0.8f, 1.0f, 1.25f, 1.5f, 2.0f)
     var speedIdx by remember { mutableIntStateOf(1) }
 
     var showContents by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var bookTitle by remember { mutableStateOf("Reading Now") }
+
+    val paragraphs = chapters.getOrNull(chapterIdx)?.paragraphs.orEmpty()
+    val pagerState = rememberPagerState(
+        initialPage = paraIdx.coerceIn(0, (paragraphs.lastIndex).coerceAtLeast(0)),
+        pageCount = { paragraphs.size }
+    )
 
     val pickEpub = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -94,17 +101,30 @@ fun InkVoiceApp() {
         }
     }
 
-    LaunchedEffect(paraIdx, chapterIdx, chapters.size) {
-        val maxIdx = (chapters.getOrNull(chapterIdx)?.paragraphs?.size ?: 1) - 1
-        if (chapters.isNotEmpty() && paraIdx in 0..maxIdx) {
-            listState.animateScrollToItem(paraIdx)
-        }
-    }
-
     fun sendService(action: String, rate: Float? = null) {
         val intent = Intent(context, TtsPlaybackService::class.java).setAction(action)
         if (rate != null) intent.putExtra("speech_rate", rate)
         context.startForegroundService(intent)
+    }
+
+    LaunchedEffect(paraIdx, chapterIdx, chapters.size, swipeMode) {
+        val maxIdx = paragraphs.size - 1
+        if (chapters.isNotEmpty() && paraIdx in 0..maxIdx) {
+            if (swipeMode) {
+                if (pagerState.currentPage != paraIdx) pagerState.animateScrollToPage(paraIdx)
+            } else {
+                listState.animateScrollToItem(paraIdx)
+            }
+        }
+    }
+
+    LaunchedEffect(pagerState.currentPage, swipeMode) {
+        if (swipeMode && chapters.isNotEmpty() && pagerState.currentPage != PlaybackState.paragraphIndex.value) {
+            PlaybackState.paragraphIndex.value = pagerState.currentPage
+            if (PlaybackState.isPlaying.value) {
+                sendService("PLAY", speeds[speedIdx])
+            }
+        }
     }
 
     fun stepParagraph(delta: Int) {
@@ -206,195 +226,14 @@ fun InkVoiceApp() {
                             )
                         }
                     }
-                    Text("Font Size: ${fontSizeSp.toInt()}sp", color = Color(0xFFB0BEC5), fontSize = 12.sp)
-                    Slider(
-                        value = fontSizeSp,
-                        onValueChange = { fontSizeSp = it },
-                        valueRange = 14f..26f
-                    )
-                    Text("Line Spacing", color = Color(0xFFB0BEC5), fontSize = 12.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(1.3f to "Tight", 1.55f to "Normal", 1.85f to "Wide").forEach { (valSp, lbl) ->
-                            FilterChip(
-                                selected = lineSpacingMultiplier == valSp,
-                                onClick = { lineSpacingMultiplier = valSp },
-                                label = { Text(lbl) }
-                            )
-                        }
-                    }
-                    Text("Font & Speed", color = Color(0xFFB0BEC5), fontSize = 12.sp)
+                    Text("Navigation Mode", color = Color(0xFFB0BEC5), fontSize = 12.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
-                            selected = useSerif,
-                            onClick = { useSerif = !useSerif },
-                            label = { Text(if (useSerif) "Serif" else "Sans") }
+                            selected = swipeMode,
+                            onClick = { swipeMode = true },
+                            label = { Text("Swipe") }
                         )
                         FilterChip(
-                            selected = true,
-                            onClick = {
-                                speedIdx = (speedIdx + 1) % speeds.size
-                                if (PlaybackState.isPlaying.value) sendService("SET_RATE", speeds[speedIdx])
-                            },
-                            label = { Text("Speed ${speeds[speedIdx]}x") }
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showSettings = false }) {
-                    Text("Done", color = Color(0xFFF1C40F))
-                }
-            }
-        )
-    }
-
-    Scaffold(
-        containerColor = currentTheme.bg,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column(Modifier.clickable { if (chapters.isNotEmpty()) showContents = true }) {
-                        Text(
-                            text = chapters.getOrNull(chapterIdx)?.title ?: bookTitle,
-                            maxLines = 1,
-                            fontSize = 16.sp,
-                            color = Color.White
-                        )
-                        Text(
-                            text = voiceStatus,
-                            maxLines = 1,
-                            fontSize = 10.sp,
-                            color = Color(0xFFB0BEC5)
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = currentTheme.barBg),
-                actions = {
-                    IconButton(onClick = { if (chapters.isNotEmpty()) showContents = true }) {
-                        Icon(Icons.Default.List, "Contents", tint = Color.White)
-                    }
-                    IconButton(onClick = { showSettings = true }) {
-                        Icon(Icons.Default.Tune, "Settings", tint = Color.White)
-                    }
-                    IconButton(onClick = { pickEpub.launch("application/epub+zip") }) {
-                        Icon(Icons.Default.FolderOpen, "Open EPUB", tint = Color.White)
-                    }
-                }
-            )
-        },
-        floatingActionButton = {
-            if (chapters.isNotEmpty()) {
-                FloatingActionButton(
-                    onClick = {
-                        val action = if (isPlaying) "PAUSE" else "PLAY"
-                        sendService(action, speeds[speedIdx])
-                    },
-                    shape = CircleShape,
-                    containerColor = Color(0xFFF1C40F),
-                    contentColor = Color.Black
-                ) {
-                    Icon(
-                        if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = "Play/Pause"
-                    )
-                }
-            }
-        },
-        bottomBar = {
-            if (chapters.isNotEmpty()) {
-                Surface(color = currentTheme.barBg) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(onClick = { stepParagraph(-1) }) {
-                            Icon(Icons.Default.ChevronLeft, "Previous paragraph", tint = Color.White)
-                        }
-                        val totalParas = chapters.getOrNull(chapterIdx)?.paragraphs?.size ?: 0
-                        Text(
-                            text = "Ch ${chapterIdx + 1}/${chapters.size}  •  Para ${paraIdx + 1}/$totalParas",
-                            fontSize = 12.sp,
-                            color = Color(0xFFE0E0E0)
-                        )
-                        IconButton(onClick = { stepParagraph(1) }) {
-                            Icon(Icons.Default.ChevronRight, "Next paragraph", tint = Color.White)
-                        }
-                    }
-                }
-            }
-        }
-    ) { padding ->
-        val paragraphs = chapters.getOrNull(chapterIdx)?.paragraphs.orEmpty()
-        if (paragraphs.isEmpty()) {
-            Box(
-                Modifier.fillMaxSize().padding(padding).padding(24.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF102A33)),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Column(
-                        Modifier.padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.MenuBook,
-                            contentDescription = null,
-                            tint = Color(0xFFF1C40F),
-                            modifier = Modifier.size(48.dp)
-                        )
-                        Text("InkVoice", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                        Text(
-                            "Open an EPUB to start reading and listening with en-us-x-iol-local.",
-                            fontSize = 13.sp,
-                            color = Color(0xFFB0BEC5)
-                        )
-                        Button(
-                            onClick = { pickEpub.launch("application/epub+zip") },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFFF1C40F),
-                                contentColor = Color.Black
-                            )
-                        ) {
-                            Text("Open EPUB Book", fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
-            }
-        } else {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .padding(horizontal = 18.dp),
-                contentPadding = PaddingValues(top = 14.dp, bottom = 84.dp)
-            ) {
-                itemsIndexed(paragraphs) { index, text ->
-                    val active = index == paraIdx
-                    Text(
-                        text = text,
-                        fontSize = fontSizeSp.sp,
-                        lineHeight = (fontSizeSp * lineSpacingMultiplier).sp,
-                        fontFamily = if (useSerif) FontFamily.Serif else FontFamily.SansSerif,
-                        color = if (active && currentTheme == ReaderTheme.NIGHT) Color(0xFFF1C40F) else currentTheme.text,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(
-                                if (active) currentTheme.highlightBg else Color.Transparent,
-                                RoundedCornerShape(6.dp)
-                            )
-                            .clickable {
-                                PlaybackState.paragraphIndex.value = index
-                                sendService("PLAY", speeds[speedIdx])
-                            }
-                            .padding(vertical = 8.dp, horizontal = 8.dp)
-                    )
-                }
-            }
-        }
-    }
-}
+                            selected = !swipeMode,
+                            onClick = { swipeMode = false },
+                            label = {
