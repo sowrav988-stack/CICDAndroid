@@ -177,7 +177,7 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
         return NotificationCompat.Builder(this, channelId)
             .setContentTitle(title)
             .setContentText(PlaybackState.voiceStatus.value)
-            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setSmallIcon(R.drawable.ic_inkvoice_fg)
             .setContentIntent(openAppIntent)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(playing)
