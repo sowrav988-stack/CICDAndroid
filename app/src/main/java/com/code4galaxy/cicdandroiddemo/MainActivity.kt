@@ -90,8 +90,7 @@ fun InkVoiceApp(
     initialParagraph: Int = 0
 ) {
     val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("reader", ComponentActivity.MODE_PRIVATE) }
-
+    val prefs = remember { context.getSharedPreferences("reader", android.content.Context.MODE_PRIVATE) }
     val chapters by PlaybackState.chapters.collectAsState()
     val chapterIdx by PlaybackState.chapterIndex.collectAsState()
     val paraIdx by PlaybackState.paragraphIndex.collectAsState()
