@@ -14,6 +14,11 @@ import android.speech.tts.UtteranceProgressListener
 import android.support.v4.media.session.MediaSessionCompat
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.flow.MutableStateFlow
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.support.v4.media.MediaMetadataCompat
+import androidx.core.content.ContextCompat
 
 object PlaybackState {
     val chapters = MutableStateFlow<List<Chapter>>(emptyList())
@@ -154,7 +159,7 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
             .putInt("chapter", cIdx)
             .putInt("paragraph", pIdx)
             .apply()
-
+        updateMediaMetadata(chs[cIdx].title)
         tts.speak(paras[pIdx], TextToSpeech.QUEUE_FLUSH, null, "p_${cIdx}_$pIdx")
         startForeground(1, buildNotification())
     }
@@ -208,6 +213,22 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
         mediaSession.release()
         if (::tts.isInitialized) tts.shutdown()
         super.onDestroy()
+    }
+    private fun updateMediaMetadata(title: String) {
+        val drawable = ContextCompat.getDrawable(this, R.drawable.ic_inkvoice_fg) ?: return
+        val size = 256
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        canvas.drawColor(Color.parseColor("#0B3C49"))
+        drawable.setBounds(0, 0, size, size)
+        drawable.draw(canvas)
+
+        val metadata = MediaMetadataCompat.Builder()
+            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
+            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, "InkVoice")
+            .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, bmp)
+            .build()
+        mediaSession.setMetadata(metadata)
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
