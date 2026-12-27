@@ -1,5 +1,6 @@
 package com.code4galaxy.cicdandroiddemo
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -90,7 +91,8 @@ fun InkVoiceApp(
     initialParagraph: Int = 0
 ) {
     val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("reader", android.content.Context.MODE_PRIVATE) }
+    val prefs = remember { context.getSharedPreferences("reader", Context.MODE_PRIVATE) }
+
     val chapters by PlaybackState.chapters.collectAsState()
     val chapterIdx by PlaybackState.chapterIndex.collectAsState()
     val paraIdx by PlaybackState.paragraphIndex.collectAsState()
@@ -112,7 +114,6 @@ fun InkVoiceApp(
     var barsVisible by remember { mutableStateOf(true) }
     var interactionTick by remember { mutableIntStateOf(0) }
 
-    // Restore last EPUB after process death / Recents removal
     LaunchedEffect(initialUriString) {
         if (chapters.isEmpty() && !initialUriString.isNullOrBlank()) {
             val uri = Uri.parse(initialUriString)
@@ -128,7 +129,6 @@ fun InkVoiceApp(
         }
     }
 
-    // Persist reading position and typography preferences
     LaunchedEffect(chapterIdx, paraIdx) {
         prefs.edit()
             .putInt("chapter", chapterIdx)
@@ -144,7 +144,6 @@ fun InkVoiceApp(
             .apply()
     }
 
-    // Auto-hide bars after 4s of inactivity while reading/playing
     LaunchedEffect(barsVisible, isPlaying, showContents, showSettings, interactionTick) {
         if (barsVisible && !showContents && !showSettings && isPlaying) {
             delay(4000L)
@@ -550,11 +549,6 @@ fun InkVoiceApp(
                                         if (active) currentTheme.highlightBg else Color.Transparent,
                                         RoundedCornerShape(6.dp)
                                     )
-                                    .clickable {
-                                        PlaybackState.paragraphIndex.value = index
-                                        sendService("PLAY", speeds[speedIdx])
-                                        interactionTick++
-                                    }
                                     .padding(horizontal = 10.dp, vertical = paraGap / 2),
                                 softWrap = true,
                                 fontSize = fontSizeSp.sp,
@@ -572,7 +566,7 @@ fun InkVoiceApp(
                         .fillMaxSize()
                         .padding(padding)
                         .padding(horizontal = 18.dp),
-                    contentPadding = PaddingValues(top = 10.dp, bottom = 84.dp),
+                    contentPadding = PaddingValues(top = 10.dp, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(paraGap)
                 ) {
                     itemsIndexed(paragraphs) { index, text ->
@@ -589,11 +583,6 @@ fun InkVoiceApp(
                                     if (active) currentTheme.highlightBg else Color.Transparent,
                                     RoundedCornerShape(6.dp)
                                 )
-                                .clickable {
-                                    PlaybackState.paragraphIndex.value = index
-                                    sendService("PLAY", speeds[speedIdx])
-                                    interactionTick++
-                                }
                                 .padding(vertical = paraGap / 2, horizontal = 8.dp)
                         )
                     }
